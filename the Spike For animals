@@ -1,11 +1,12 @@
 -- ============================================
--- ZorxHUB - FINAL (UI Fixed & Fit)
+-- ZorxHUB - FINAL (Full Fixed)
 -- ============================================
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
 -- Bersihkan UI lama
@@ -24,6 +25,7 @@ local RequestThrow = Remotes:WaitForChild("RequestThrow")
 local ResolveThrow = Remotes:WaitForChild("ResolveThrow")
 local LandThrow    = Remotes:WaitForChild("LandThrow")
 local HatchDone    = Remotes:WaitForChild("HatchDone")
+local TrainBump    = Remotes:WaitForChild("TrainBump")
 
 local LAND_ARGS = { 6.8823779393885935, {1} }
 local EQUIP_INTERVAL = 1
@@ -217,10 +219,9 @@ local function makeToggle(y, icon, label, sub)
 end
 
 -- ========== STATUS BAR ==========
--- Posisi Y di-set 220 (di bawah toggle ke-3 yang ada di Y 162 + tinggi 52)
 local statusBar = Instance.new("Frame")
 statusBar.Size = UDim2.new(1, -24, 0, 26)
-statusBar.Position = UDim2.new(0, 12, 0, 220)
+statusBar.Position = UDim2.new(0, 12, 0, 276)
 statusBar.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
 statusBar.BorderSizePixel = 0
 statusBar.Active = false
@@ -257,9 +258,10 @@ end
 local t1 = makeToggle(46,  "🐾", "Auto Best Pet", "OFF")
 local t2 = makeToggle(104, "💥", "Smash Spam",    "OFF")
 local t3 = makeToggle(162, "💰", "Auto Sell All", "OFF")
+local t4 = makeToggle(220, "✨", "Auto Bonus X2", "OFF")
 
--- ========== FRAME SIZE FIX ==========
-local FULL_H = 256 -- Cukup untuk 3 menu + status bar (tidak terpotong lagi)
+-- ========== FRAME SIZE ==========
+local FULL_H = 312
 frame.Size = UDim2.new(0, 240, 0, FULL_H)
 TweenService:Create(frame, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
     Size = UDim2.new(0, 240, 0, FULL_H)
@@ -330,29 +332,42 @@ local function stopEquip()
     setStatus("Auto Best Pet dimatikan", C_SUB)
 end
 
--- ========== SMASH SPAM TURBO ==========
+-- ========== SMASH SPAM (FAST THROW & HATCH) ==========
 local isSpamming = false
 local spamThread
-local BASE_DELAY = 0.01
-local BATCH_SIZE = 5
+local BATCH_SIZE = 2
+local THROW_DELAY = 0.03 -- Jeda mikro 30ms antar lemparan (biar cepet tapi ga kaku)
 
-local function fireSmash()
-    SmashReady:FireServer()
-    HideHold:FireServer(true)
-    RequestThrow:InvokeServer()
-    ResolveThrow:InvokeServer(0)
-    LandThrow:InvokeServer(unpack(LAND_ARGS))
-    HatchDone:FireServer()
+local function fireSmashFast()
+    -- 1. Persiapan (Smash Ready & Hide Hold)
+    pcall(function() SmashReady:FireServer() end)
+    pcall(function() HideHold:FireServer(true) end)
+    task.wait(0.01) 
+    
+    -- 2. Lempar (Cepat, gap 30ms)
+    pcall(function() RequestThrow:InvokeServer() end)
+    task.wait(THROW_DELAY)
+    
+    pcall(function() ResolveThrow:InvokeServer(0) end)
+    task.wait(THROW_DELAY)
+    
+    pcall(function() LandThrow:InvokeServer(unpack(LAND_ARGS)) end)
+    task.wait(THROW_DELAY)
+    
+    -- 3. Hatch (Selesai Instan)
+    pcall(function() HatchDone:FireServer() end)
 end
 
 local function smashBatch()
     stopAllTracks()
     local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if root and root.Anchored then root.Anchored = false end
+    
     for _ = 1, BATCH_SIZE do
-        local ok = pcall(fireSmash)
+        local ok = pcall(fireSmashFast)
         if not ok then return end
     end
+    
     stopAllTracks()
 end
 
@@ -360,12 +375,13 @@ local function startSpam()
     if isSpamming then return end
     isSpamming = true
     t2.set(true)
-    setStatus("Smash Spam TURBO aktif", C_ON)
+    setStatus("Smash Spam Cepat aktif", C_ON)
     stopAllTracks()
+    
     spamThread = task.spawn(function()
         while isSpamming do
             pcall(smashBatch)
-            task.wait(BASE_DELAY)
+            task.wait(0.05) -- Jeda antar batch (50ms)
         end
     end)
 end
@@ -389,7 +405,7 @@ end
 -- ========== AUTO SELL ALL ==========
 local isSelling = false
 local sellThread = nil
-local SELL_INTERVAL = 1.5 -- Jeda antar auto sell (detik)
+local SELL_INTERVAL = 1.5
 
 local function startSellAll()
     if isSelling then return end
@@ -404,7 +420,6 @@ local function startSellAll()
             end)
             if not ok then warn("[AutoSellAll]", err) end
             
-            -- tunggu interval, tapi kalau di-OFF di tengah jalan, langsung stop
             local waited = 0
             while isSelling and waited < SELL_INTERVAL do
                 task.wait(0.1)
@@ -422,6 +437,35 @@ local function stopSellAll()
     setStatus("Auto Sell All dimatikan", C_SUB)
 end
 
+-- ========== AUTO BONUS X2 (TANPA JEDA) ==========
+local isBonusActive = false
+local bonusConnection = nil
+
+local function startBonus()
+    if isBonusActive then return end
+    isBonusActive = true
+    t4.set(true)
+    setStatus("Spam Bonus X2 Instan", C_ON)
+    
+    bonusConnection = RunService.Heartbeat:Connect(function()
+        if not isBonusActive then return end
+        pcall(function()
+            TrainBump:FireServer("bonus")
+        end)
+    end)
+end
+
+local function stopBonus()
+    if not isBonusActive then return end
+    isBonusActive = false
+    if bonusConnection then
+        bonusConnection:Disconnect()
+        bonusConnection = nil
+    end
+    t4.set(false)
+    setStatus("Auto Bonus X2 dimatikan", C_SUB)
+end
+
 -- ========== KLIK TOGGLE ==========
 t1._row.MouseButton1Click:Connect(function()
     if isEquipping then stopEquip() else startEquip() end
@@ -433,6 +477,10 @@ end)
 
 t3._row.MouseButton1Click:Connect(function()
     if isSelling then stopSellAll() else startSellAll() end
+end)
+
+t4._row.MouseButton1Click:Connect(function()
+    if isBonusActive then stopBonus() else startBonus() end
 end)
 
 -- ========== MINIMIZE ==========
